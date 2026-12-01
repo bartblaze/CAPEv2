@@ -3,18 +3,21 @@
 
 import logging
 import os
+import shlex
+import shutil
+import subprocess
 
 from lib.common.abstracts import Package
 from lib.common.constants import OPT_ARGUMENTS
 from lib.common.exceptions import CuckooPackageError
 
-from modules.packages.nodejs import setup_node_environment
+from modules.packages.nodejs import NODE_ZIP_NAME, setup_node_environment
 
 log = logging.getLogger(__name__)
 
 
 class JSC(Package):
-    """Package for executing compiled V8 .jsc files with Node.js and an optional loader."""
+    """Run a .jsc sample with Node.js, optionally through a sample-compatible loader."""
 
     PATHS = [
         ("ProgramFiles", "nodejs", "node.exe"),
@@ -25,10 +28,9 @@ class JSC(Package):
 
     summary = "Executes a .jsc sample using Node.js."
     description = (
-        "Uses node.exe to execute a JSC sample. Set the 'loader' option to a "
-        "Node.js loader script that accepts the JSC path as its argument. Plain "
-        "Node.js execution is only suitable for JSC formats that can be loaded "
-        "by the selected Node.js runtime."
+        "Uses node.exe to run a .jsc file. Most V8 code-cache files require a "
+        "loader compatible with the sample's format and V8 version; passing a "
+        "code cache directly to Node.js is not generally sufficient."
     )
     option_names = ("loader", OPT_ARGUMENTS)
 
@@ -38,38 +40,31 @@ class JSC(Package):
             path = f"{path}.jsc"
 
         loader = str(self.options.get("loader", "")).strip()
-        arguments = str(self.options.get(OPT_ARGUMENTS, "")).strip()
+        arguments = shlex.split(str(self.options.get(OPT_ARGUMENTS, "") or ""), posix=False)
 
         binary = None
-        if os.path.exists(os.path.join("extras", "nodejs.zip")):
+        if os.path.exists(os.path.join("extras", NODE_ZIP_NAME)):
             custom_bin, error = setup_node_environment()
             if custom_bin:
                 binary = custom_bin
                 log.info("Using Custom Node.js: %s", binary)
             else:
-                log.error("Failed to setup Custom Node: %s", error)
+                log.warning("Failed to set up Custom Node.js: %s", error)
 
         if not binary:
             try:
                 binary = self.get_path("node.exe")
-            except CuckooPackageError:
-                binary = None
+            except CuckooPackageError as exc:
+                raise CuckooPackageError("Node.js executable not found in custom bundle or system paths.") from exc
 
-        if not binary:
-            raise CuckooPackageError("Node.js executable not found in custom bundle or system paths.")
-
+        argv = [binary]
         if loader:
             if not os.path.isabs(loader):
-                loader_candidate = os.path.abspath(loader)
-                if not os.path.isfile(loader_candidate):
-                    loader_candidate = os.path.abspath(os.path.join(os.path.dirname(path), loader))
-                if os.path.isfile(loader_candidate):
-                    loader = loader_candidate
-            node_args = f'"{loader}" "{path}"'
+                candidates = (os.path.abspath(loader), os.path.abspath(os.path.join(os.path.dirname(path), loader)))
+                loader = next((candidate for candidate in candidates if os.path.isfile(candidate)), loader)
+            argv.extend((loader, path))
         else:
-            node_args = f'"{path}"'
+            argv.append(path)
+        argv.extend(arguments)
 
-        if arguments:
-            node_args += f" {arguments}"
-
-        return self.execute(binary, node_args, path)
+        return self.execute(binary, subprocess.list2cmdline(argv[1:]), path)

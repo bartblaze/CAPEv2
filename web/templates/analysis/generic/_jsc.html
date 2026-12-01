@@ -1,0 +1,12 @@
+{% if file.jsc and file.jsc.decompiled %}
+    <div class="collapse mb-3" id="jsc_{{file.sha256}}">
+        <div class="card bg-dark border-secondary">
+            <div class="card-header border-secondary"><h6 class="mb-0 text-white">View8 JSC Pseudocode{% if file.jsc.source == "jsc_deobfuscator" %} with JSC Deobfuscator{% endif %}</h6></div>
+            <div class="card-body">
+                <div class="alert alert-info py-2">This is a static pseudocode reconstruction, not original JavaScript. Interpret it as an analysis aid.</div>
+                {% if file.jsc.truncated %}<div class="text-warning small mb-2">Output truncated to the configured preview limit.</div>{% endif %}
+                <pre class="mb-0 text-light small" style="max-height: 600px; overflow:auto">{{file.jsc.decompiled|escape}}</pre>
+            </div>
+        </div>
+    </div>
+{% endif %}
