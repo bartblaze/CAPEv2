@@ -91,6 +91,8 @@ def choose_package(file_type, file_name, exports, target):
         or "vCalendar calendar" in file_type
     ):
         return "eml"
+    elif file_name.endswith(".jsc"):
+        return "jsc"
     elif file_name.endswith((".js", ".jse")):
         return "js"
     elif file_name.endswith(".hta"):
@@ -116,7 +118,7 @@ def choose_package(file_type, file_name, exports, target):
         return "chm"
     elif file_name.endswith((".hwp", ".hwpx", ".hwt", ".hml")) or "Hangul (Korean) Word Processor File" in file_type:
         return "hwp"
-    elif file_name.endswith((".inp", ".int")) or b"InPage Arabic Document" in file_content:
+    elif file_name.endswith((".inp", ".int")) or b"InPage Arabic Design" in file_content:
         return "inp"
     elif file_name.endswith((".xsl", ".xslt")) or "XSL stylesheet" in file_type:
         return "xslt"

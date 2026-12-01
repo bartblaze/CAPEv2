@@ -26,6 +26,28 @@ enabled = yes
 [decompression]
 enabled = no
 
+[jsc]
+enabled = no
+# Run only for jsc/nodejs package submissions whose target is a .jsc file.
+timeout = 180
+max_file_size = 100
+max_output_chars = 2000000
+# auto | brotli | node
+# Brotli support is useful for JSCeal-era compressed payloads, but not all JSC files use Brotli.
+decompress_method = auto
+brotli_binary = brotli
+node_binary = node
+# Optional path to hasherezade/jsc_deobfuscator/Utils/decompress-jsc.js.
+node_brotli_helper =
+# Matching V8 disassembler. It must match the V8 version embedded in the cache.
+v8dasm_binary =
+v8dasm_output_arg = no
+python_binary = python3
+# Optional external View8 and JSC Deobfuscator scripts. View8 is not licensed as a Redistributable dependency.
+view8_script =
+jsc_deobfuscator_script =
+normalize = yes
+
 [dumptls]
 enabled = no
 
@@ -40,23 +62,12 @@ processtree = yes
 summary = yes
 enhanced = yes
 encryptedbuffers = yes
-# Should the server use a compressed version of behavioural logs? This helps
-# in saving space in Mongo, accelerates searchs and reduce the size of the
-# final JSON report.
 loop_detection = no
-# The number of calls per process to process. 0 switches the limit off.
-# 10000 api calls should be processed in less than 2 minutes
 analysis_call_limit = 0
-# Use ram to boost processing speed. You will need more than 20GB of RAM for this feature.
-# Please read "performance" section in the documentation.
 ram_boost = no
-# https://capev2.readthedocs.io/en/latest/usage/patterns_replacement.html
 replace_patterns = no
 file_activities = no
-# Get network details from behavior
 network_map = no
-
-# process behavior files in ram to speedup processing a little bit?
 ram_mmap = no
 
 [tracee]
@@ -64,27 +75,22 @@ enabled = no
 
 [strace]
 enabled = no
-# Toggle specific modules within the StraceAnalysis class
 processtree = no
-# Platform specific
 platform = linux
 update_file_descriptors = yes
 
 [debug]
 enabled = yes
-# Amount of text (bytes)
 buffer = 0
 
 [detections]
 enabled = yes
-# Signatures
 behavior = yes
 yara = yes
 suricata = yes
 virustotal = no
 clamav = no
 
-# ... but this mechanism may still be switched on
 [procmemory]
 enabled = yes
 strings = yes
@@ -101,40 +107,23 @@ enabled = no
 [network]
 enabled = yes
 sort_pcap = no
-# Which capture to analyze when decryptpcap produced additional outputs:
-# auto | original | mixed | decrypted
 pcapsrc = auto
-# Enable mapping of network events to specific processes using behavioral analysis data
 process_map = no
-# Adds network connections seen in behavior but not in PCAP. Requires process_map = yes
 merge_behavior_map = no
-# DNS whitelisting to ignore domains/IPs configured in network.py
 dnswhitelist = yes
-# additional entries
 dnswhitelist_file = extra/whitelist_domains.txt
 ipwhitelist = yes
 ipwhitelist_file = extra/whitelist_ips.txt
 network_passlist = no
 network_passlist_file = extra/whitelist_network.txt
-# Enable extraction of decrypted HTTP/SMTP files to unified storage (symlinked in the analysis network folder)
 extract_files = yes
-# Maximum time, in seconds, a single tshark pass over the pcap may take
 tshark_timeout = 600
-
-# Requires geoip2 and maxmind database
 country_lookup = no
-# Register and download for free from
-# https://www.maxmind.com/ or https://ipinfo.io/
-# For maxmind use: GeoLite2 Country
-# For ipinfo use: Free IP to Country + IP to ASN
 maxmind_database = data/GeoLite2-Country.mmdb
 
 [decryptpcap]
 enabled = no
-# Path to GoGoRoboCap binary (relative to CUCKOO_ROOT or absolute)
 gogorobocap = data/gogorobocap/gogorobocap-linux-amd64
-# Decryption source: auto (default), pcap_with_keylog, or sslproxy_synth_pcap
-# auto: uses sslproxy synthetic pcap when available, falls back to keylog decryption
 pcapsrc = auto
 
 [pcapng]
@@ -142,7 +131,6 @@ enabled = no
 
 [url_analysis]
 enabled = yes
-# Enable a WHOIS lookup for the target domain of a URL analyses
 whois = yes
 
 [strings]
@@ -157,56 +145,35 @@ on_demand = no
 cape_payloads = yes
 submitted_shellcode = yes
 shellcode_depth = 262144
-# Identified shellcode frameworks only (Donut, sRDI, pe2shc etc.)
 framework_detections = yes
-# Payloads are recovered statically (Donut, sRDI etc. or shellcode decoded from an encoder or decoder loop)
 extract_payloads = yes
 
-# Community
 [trid]
-# Specify the path to the trid binary to use for static analysis.
 enabled = no
 identifier = data/trid/trid
 definitions = data/trid/triddefs.trd
 timeout = 30
 
 [die]
-# Detect it Easy
 enabled = no
 binary = /usr/bin/diec
 timeout = 30
 
 [magika]
-# Google Magika - deep-learning content type identification.
-# https://github.com/google/magika
-# Install: uv pip install -U magika
-# Main benfit is classification of text file types i.e. PowerShell, ini files etc.
 enabled = no
-# Optional path to a custom/pinned model directory. Empty = use the model
-# shipped with the installed magika package.
 model_dir =
-# high_confidence (default, most conservative) | medium_confidence | best_guess
 prediction_mode = high_confidence
-# Display-only: results scoring below this are still recorded and shown, just
-# flagged low_confidence so a weak prediction isn't read as a confident one.
 min_score = 0.5
-# Skip files larger than this (MB). 0 = no limit. Magika only reads the head,
-# middle and tail of a file, so this is cheap to raise.
 max_file_size = 100
 
 [virustotal]
 enabled = yes
 on_demand = no
 timeout = 60
-# remove empty detections
 remove_empty = yes
-# Add your VirusTotal API key here. The default API key, kindly provided
-# by the VirusTotal team, should enable you with a sufficient throughput
-# and while being shared with all our users, it shouldn't affect your use.
 key = a0283a2c3d55728300d064874239b5346fb991317e8449fe43c902879d758088
 do_file_lookup = yes
 do_url_lookup = yes
-# Use cached results from MongoDB if available
 cache_default = no
 cache_static = no
 cache_file = no
@@ -215,185 +182,102 @@ cache_cape = no
 cache_procdump = no
 urlscrub = (^http:\/\/serw\.clicksor\.com\/redir\.php\?url=|&InjectedParam=.+$)
 
-# Since Suricata 8, socket mode is deprecated.
 [suricata]
 enabled = no
 runmode = cli
-# Which capture to analyze when decryptpcap produced additional outputs:
-# auto | original | mixed | decrypted
 pcapsrc = auto
-# Outputfiles
-# if evelog is specified, it will be used instead of the per-protocol log files
 evelog = eve.json
-
-# per-protocol log files
-#
-#alertlog = alert.json
-#httplog = http.json
-#tlslog = tls.json
-#sshlog = ssh.json
-#dnslog = dns.json
-
 fileslog = files-json.log
 filesdir = files
-# Amount of text to carve from plaintext files (bytes)
 buffer = 8192
- #Used for creating an archive of extracted files
 7zbin = data/7zz
 zippass = infected
-# Runmode "cli" options
 bin = /usr/bin/suricata
 conf = /etc/suricata/suricata.yaml
-
-# Runmode "socket" Options. Deprecated since Suricata 8.
 socket_file = /tmp/suricata-command.socket
 
-# Community
 [cif]
 enabled = no
-# url of CIF server
 url = https://your-cif-server.com/api
-# CIF API key
 key = your-api-key-here
-# time to wait for server to respond, in seconds
 timeout = 60
-# minimum confidence level of returned results:
-# 25=not confident, 50=automated, 75=somewhat confident, 85=very confident, 95=certain
-# defaults to 85
 confidence = 85
-# don't log queries by default, set to 'no' to log queries
 nolog = yes
-# max number of results per query
 per_lookup_limit = 20
-# max number of queries per analysis
 per_analysis_limit = 200
 
 [CAPE]
 enabled = yes
-# Ex targetinfo standalone module
 targetinfo = yes
-# Ex dropped standalone module
 dropped = yes
-# Ex procdump standalone module
 procdump = yes
-# Amount of text to carve from plaintext files (bytes)
 buffer = 8192
-# Process files not bigger than value below in Mb. We saw that after 90Mb it has biggest delay
 max_file_size = 90
-# Scan for UserDB.TXT signature matches
 userdb_signature = no
-# https://capev2.readthedocs.io/en/latest/usage/patterns_replacement.html
 replace_patterns = no
-# Use file cache to speed up processing by looking up already processed files in MongoDB
 file_cache = no
-# Store pefile objects for later usage? useful if you doing something in signatures/reporting
 pefile_store = no
 
 [network_etw]
 enabled = no
 
-# Deduplicate screenshots - You need to install dependency ImageHash>=4.3.1
 [deduplication]
-#
-# Available hashs functions:
-#  ahash:      Average hash
-#  phash:      Perceptual hash
-#  dhash:      Difference hash
-#  whash-haar: Haar wavelet hash
-#  whash-db4:  Daubechies wavelet hash
 enabled = no
 hashmethod = ahash
 
-# Community
 [vba2graph]
-# Mac - brew install graphviz
-# Ubuntu - sudo apt-get install graphviz
-# Arch - sudo pacman -S graphviz+
-# sudo -u cape uv pip install networkx>=2.1 graphviz>=0.8.4 pydot>=1.2.4
 enabled = yes
 on_demand = yes
 
-# ja3 finger print db with descriptions
-# https://github.com/trisulnsm/trisul-scripts/blob/master/lua/frontend_scripts/reassembly/ja3/prints/ja3fingerprint.json
 [ja3]
 ja3_path = data/ja3/ja3fingerprint.json
 
 [maliciousmacrobot]
-# https://maliciousmacrobot.readthedocs.io
-# Install mmbot
-#   sudo -u cape uv pip install mmbot
-# Create/Set required paths
-# Populate benign_path and malicious_path with appropriate macro maldocs (try the tests/samples in the github)
-#   https://github.com/egaus/MaliciousMacroBot/tree/master/tests/samples
-# Create modeldata.pickle with your maldocs (this does not append to the model, it overwrites it)
-#
-#   mmb = MaliciousMacroBot(benign_path, malicious_path, model_path, retain_sample_contents=False)
-#   result = mmb.mmb_init_model(modelRebuild=True)
-#
-# Copy your model file and vocab.txt to your model_path
 enabled = no
 benign_path = /opt/cuckoo/data/mmbot/benign
 malicious_path = /opt/cuckoo/data/mmbot/malicious
 model_path = /opt/cuckoo/data/mmbot/model
 
-# Community
 [xlsdeobf]
-# uv pip install git+https://github.com/DissectMalware/XLMMacroDeobfuscator.git
 enabled = no
 on_demand = no
 
-# Community
 [boxjs]
 enabled = no
 timeout = 60
 url = http://your_super_box_js:9000
 
-# Community
-# Extractors
 [mwcp]
 enabled = yes
 modules_path = modules/processing/parsers/mwcp/
 
-# Community
 [ratdecoders]
 enabled = yes
 modules_path = modules/processing/parsers/RATDecoders/
 
-# Community
 [malduck]
 enabled = yes
 modules_path = modules/processing/parsers/malduck/
 
-# installed from PYPI
 [CAPE_extractors]
 enabled = yes
-# Must ends with /
 modules_path = custom/parsers/
-# Config parsers all/core/community
 parsers = all
-# list of comma separated parsers. Ex: stealc,lumma
 exclude=
 
-# Community
 [reversinglabs]
 enabled = no
 url =
 key =
 
-# Community
 [script_log_processing]
 enabled = yes
 
 [html_scraper]
 enabled = no
 
-# Community
 [polarproxy]
-# Enable when using the PolarProxy option during analysis. This will merge the tls.pcap containing
-# plain-text TLS streams into the task PCAP.
 enabled = no
 
-# Threat-intelligence enrichment. Engine and API settings live in
-# conf/threat_intel.conf.
 [threatintelligence]
 enabled = no
