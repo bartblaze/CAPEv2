@@ -50,7 +50,10 @@ class JSC(Package):
                 log.error("Failed to setup Custom Node: %s", error)
 
         if not binary:
-            binary = self.get_path("node.exe")
+            try:
+                binary = self.get_path("node.exe")
+            except CuckooPackageError:
+                binary = None
 
         if not binary:
             raise CuckooPackageError("Node.js executable not found in custom bundle or system paths.")
@@ -58,6 +61,8 @@ class JSC(Package):
         if loader:
             if not os.path.isabs(loader):
                 loader_candidate = os.path.abspath(loader)
+                if not os.path.isfile(loader_candidate):
+                    loader_candidate = os.path.abspath(os.path.join(os.path.dirname(path), loader))
                 if os.path.isfile(loader_candidate):
                     loader = loader_candidate
             node_args = f'"{loader}" "{path}"'

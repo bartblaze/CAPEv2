@@ -6,11 +6,11 @@ import tempfile
 
 from lib.cuckoo.common.abstracts import Processing
 
-log = logging.getLogger(__name__) 
+log = logging.getLogger(__name__)
 
 
 class JSC(Processing):
-    """Static JSC pipeline: optional decompression, matching disassembly, View8, and JSCeal deobfuscation."""
+    """Static JSC pipeline: optional Brotli decompression, matching V8 disassembly, View8, and JSCeal deobfuscation."""
 
     def __init__(self, results=None):
         super().__init__(results)
@@ -21,6 +21,20 @@ class JSC(Processing):
         if isinstance(value, dict):
             return str(value.get("name", "")).lower()
         return str(value or "").lower()
+
+    def _resolve_binary(self, configured, default=None):
+        configured = str(configured or "").strip()
+        if configured:
+            if os.path.isabs(configured) and os.path.isfile(configured):
+                return configured
+            found = shutil.which(configured)
+            if found:
+                return found
+        if default:
+            found = shutil.which(default)
+            if found:
+                return found
+        return ""
 
     def _run(self, command, cwd, timeout):
         try:
@@ -37,7 +51,10 @@ class JSC(Processing):
             )
             return completed.returncode, completed.stdout, completed.stderr
         except subprocess.TimeoutExpired as exc:
-            return -1, exc.stdout or "", f"Timed out after {timeout}s"
+            stdout = exc.stdout
+            if isinstance(stdout, bytes):
+                stdout = stdout.decode("utf-8", errors="replace")
+            return -1, stdout or "", f"Timed out after {timeout}s"
         except OSError as exc:
             return -1, "", str(exc)
 
@@ -45,7 +62,6 @@ class JSC(Processing):
         package = self._package_name((self.results or {}).get("info", {}).get("package", ""))
         target_name = str((self.results or {}).get("target", {}).get("file", {}).get("name", "") or "")
 
-        # This module is deliberately gated: ordinary .js and .nodejs samples do not run it.
         if package not in ("jsc", "nodejs"):
             return {}
         if not target_name.lower().endswith(".jsc") and not str(self.file_path).lower().endswith(".jsc"):
@@ -57,9 +73,13 @@ class JSC(Processing):
 
         try:
             if os.path.getsize(self.file_path) > max_file_size * 1024 * 1024:
-                return {"status": "skipped", "reason": f"file exceeds max_file_size ({max_file_size} MB)"}
+                result = {"status": "skipped", "reason": f"file exceeds max_file_size ({max_file_size} MB)"}
+                self.results.setdefault("target", {}).setdefault("file", {})["jsc"] = result
+                return result
         except OSError:
-            return {"status": "error", "reason": "input file is unavailable"}
+            result = {"status": "error", "reason": "input file is unavailable"}
+            self.results.setdefault("target", {}).setdefault("file", {})["jsc"] = result
+            return result
 
         stages = {}
         working = tempfile.mkdtemp(prefix="cape-jsc-")
@@ -69,123 +89,98 @@ class JSC(Processing):
 
             current = working_input
             method = str(self.options.get("decompress_method", "auto")).strip().lower()
-            brotli = str(self.options.get("brotli_binary", "")).strip()
-            node = str(self.options.get("node_binary", "node")).strip() or "node"
+            brotli = self._resolve_binary(self.options.get("brotli_binary", "brotli"), "brotli")
+            node = self._resolve_binary(self.options.get("node_binary", "node"), "node")
             node_helper = str(self.options.get("node_brotli_helper", "")).strip()
 
             decompressed = False
             if method in ("auto", "brotli") and brotli:
                 brotli_output = os.path.join(working, "decompressed.jsc")
-                brotli_found = os.path.isfile(brotli) or shutil.which(brotli)
-                if brotli_found:
-                    rc, out, err = self._run([brotli, "-d", current, "-o", brotli_output], working, timeout)
-                    if rc == 0 and os.path.isfile(brotli_output):
-                        current = brotli_output
-                        decompressed = True
-                        stages["brotli"] = {"status": "ok", "method": "brotli", "output_bytes": os.path.getsize(current)}
-                    else:
-                        stages["brotli"] = {"status": "failed", "stderr": (err or out)[-4000:]}
-
-            if not decompressed and method in ("auto", "node") and node_helper and os.path.isfile(node_helper):
-                rc, out, err = self._run([node, node_helper, current], working, timeout)
-                node_output = current + ".decompressed.jsc"
-                if rc == 0 and os.path.isfile(node_output):
-                    current = node_output
-                    stages["brotli"] = {"status": "ok", "method": "node", "output_bytes": os.path.getsize(current)}
+                rc, out, err = self._run([brotli, "-d", current, "-o", brotli_output], working, timeout)
+                if rc == 0 and os.path.isfile(brotli_output):
+                    current = brotli_output
+                    decompressed = True
+                    stages["brotli"] = {"status": "ok", "method": "brotli", "output_bytes": os.path.getsize(current)}
                 else:
                     stages["brotli"] = {"status": "failed", "stderr": (err or out)[-4000:]}
 
-            v8dasm = str(self.options.get("v8dasm_binary", "")).strip()
+            if not decompressed and method in ("auto", "node") and node and node_helper:
+                node_helper = os.path.abspath(node_helper)
+                if os.path.isfile(node_helper):
+                    rc, out, err = self._run([node, node_helper, current], working, timeout)
+                    node_output = current + ".decompressed.jsc"
+                    if rc == 0 and os.path.isfile(node_output):
+                        current = node_output
+                        decompressed = True
+                        stages["brotli"] = {"status": "ok", "method": "node", "output_bytes": os.path.getsize(current)}
+                    else:
+                        stages["brotli"] = {"status": "failed", "stderr": (err or out)[-4000:]}
+
+            v8dasm = self._resolve_binary(self.options.get("v8dasm_binary", ""))
             disasm_path = os.path.join(working, "sample.jsc.disasm.txt")
             if not v8dasm:
-                stages["disassembly"] = {"status": "disabled", "reason": "v8dasm_binary is not configured"}
-            elif not (os.path.isfile(v8dasm) or shutil.which(v8dasm)):
-                stages["disassembly"] = {"status": "missing", "reason": "matching V8 disassembler was not found"}
-            else:
-                if str(self.options.get("v8dasm_output_arg", "no")).strip().lower() in ("yes", "true", "1", "on"):
-                    rc, out, err = self._run([v8dasm, current, disasm_path], working, timeout)
-                    if rc == 0 and os.path.isfile(disasm_path):
-                        disasm_ok = True
-                        disasm_text = ""
-                    else:
-                        disasm_ok = False
-                        disasm_text = err or out
-                else:
-                    rc, out, err = self._run([v8dasm, current], working, timeout)
-                    disasm_ok = rc == 0 and bool(out)
-                    disasm_text = err or ""
-                    if disasm_ok:
-                        with open(disasm_path, "w", encoding="utf-8", errors="replace") as handle:
-                            handle.write(out)
+                stages["disassembly"] = {"status": "disabled", "reason": "a matching v8dasm_binary is not configured"}
+                result = {"status": "partial", "stages": stages}
+                self.results.setdefault("target", {}).setdefault("file", {})["jsc"] = result
+                return result
 
+            output_arg = str(self.options.get("v8dasm_output_arg", "no")).strip().lower()
+            if output_arg in ("yes", "true", "1", "on"):
+                rc, out, err = self._run([v8dasm, current, disasm_path], working, timeout)
+                disasm_ok = rc == 0 and os.path.isfile(disasm_path)
+                disasm_text = err or out
+            else:
+                rc, out, err = self._run([v8dasm, current], working, timeout)
+                disasm_ok = rc == 0 and bool(out)
+                disasm_text = err or ""
                 if disasm_ok:
-                    stages["disassembly"] = {"status": "ok", "bytes": os.path.getsize(disasm_path)}
-                else:
-                    stages["disassembly"] = {"status": "failed", "stderr": disasm_text[-4000:]}
-                    return {"status": "partial", "stages": stages}
+                    with open(disasm_path, "w", encoding="utf-8", errors="replace") as handle:
+                        handle.write(out)
+
+            if not disasm_ok:
+                stages["disassembly"] = {"status": "failed", "stderr": disasm_text[-4000:]}
+                result = {"status": "partial", "stages": stages}
+                self.results.setdefault("target", {}).setdefault("file", {})["jsc"] = result
+                return result
+            stages["disassembly"] = {"status": "ok", "bytes": os.path.getsize(disasm_path)}
 
             view8 = str(self.options.get("view8_script", "")).strip()
-            python = str(self.options.get("python_binary", "python3")).strip() or "python3"
+            python = self._resolve_binary(self.options.get("python_binary", "python3"), "python3")
+            if not view8 or not os.path.isfile(view8) or not python:
+                stages["view8"] = {"status": "disabled", "reason": "view8_script or Python is not configured"}
+                result = {"status": "partial", "stages": stages}
+                self.results.setdefault("target", {}).setdefault("file", {})["jsc"] = result
+                return result
+
             decompiled_path = os.path.join(working, "sample.dec.txt")
             serialized_path = ""
-
-            if not view8 or not os.path.isfile(view8):
-                stages["view8"] = {"status": "disabled", "reason": "view8_script is not configured"}
-                return {"status": "partial", "stages": stages}
-
-            command = [
-                python,
-                view8,
-                "--input_format",
-                "disassembled",
-                "--inp",
-                disasm_path,
-                "--out",
-                decompiled_path,
-                "--export_format",
-                "decompiled",
-                "serialized",
-            ]
+            command = [python, view8, "--input_format", "disassembled", "--inp", disasm_path, "--out", decompiled_path,
+                       "--export_format", "decompiled", "serialized"]
             if str(self.options.get("normalize", "yes")).strip().lower() in ("yes", "true", "1", "on"):
                 command.append("--normalize")
 
             rc, out, err = self._run(command, working, timeout)
-            candidates = [
-                os.path.join(working, "sample.dec.pkl"),
-                decompiled_path + ".pkl",
-            ]
-            for candidate in candidates:
+            for candidate in (os.path.join(working, "sample.dec.pkl"), decompiled_path + ".pkl"):
                 if os.path.isfile(candidate):
                     serialized_path = candidate
                     break
 
-            if rc == 0 and os.path.isfile(decompiled_path):
-                stages["view8"] = {
-                    "status": "ok",
-                    "bytes": os.path.getsize(decompiled_path),
-                    "serialized": bool(serialized_path),
-                }
-            else:
+            if rc != 0 or not os.path.isfile(decompiled_path):
                 stages["view8"] = {"status": "failed", "stderr": (err or out)[-4000:]}
-                return {"status": "partial", "stages": stages}
+                result = {"status": "partial", "stages": stages}
+                self.results.setdefault("target", {}).setdefault("file", {})["jsc"] = result
+                return result
 
+            stages["view8"] = {"status": "ok", "bytes": os.path.getsize(decompiled_path), "serialized": bool(serialized_path)}
+
+            final_text_path = decompiled_path
             deobfuscated_path = os.path.join(working, "sample.deobf.txt")
             deobf_script = str(self.options.get("jsc_deobfuscator_script", "")).strip()
-            final_text_path = decompiled_path
 
             if deobf_script and os.path.isfile(deobf_script) and serialized_path:
-                command = [
-                    python,
-                    deobf_script,
-                    "--inp",
-                    serialized_path,
-                    "--out",
-                    deobfuscated_path,
-                    "--export_format",
-                    "decompiled",
-                    "serialized",
-                ]
-                rc, out, err = self._run(command, working, timeout)
+                deobf_command = [python, deobf_script, "--inp", serialized_path, "--out", deobfuscated_path,
+                                 "--export_format", "decompiled", "serialized"]
+                rc, out, err = self._run(deobf_command, working, timeout)
                 if rc == 0 and os.path.isfile(deobfuscated_path):
                     final_text_path = deobfuscated_path
                     stages["jsc_deobfuscator"] = {"status": "ok", "bytes": os.path.getsize(deobfuscated_path)}
@@ -200,7 +195,7 @@ class JSC(Processing):
             if truncated:
                 text = text[:max_output_chars]
 
-            return {
+            result = {
                 "status": "ok",
                 "stages": stages,
                 "decompiled": text,
@@ -208,5 +203,7 @@ class JSC(Processing):
                 "source": "view8" if final_text_path == decompiled_path else "jsc_deobfuscator",
                 "license_notice": "View8 and JSC Deobfuscator are external tools and are not redistributed with this module.",
             }
+            self.results.setdefault("target", {}).setdefault("file", {})["jsc"] = result
+            return result
         finally:
             shutil.rmtree(working, ignore_errors=True)
